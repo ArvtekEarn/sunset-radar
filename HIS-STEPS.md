@@ -17,7 +17,7 @@ You should see: the token listed with an expiry date.
   ```
   npm install -g @forge/cli@latest && forge login
   ```
-- Paste block B (your GitHub account needs access to the ArvtekEarn org; earn sends the invite):
+- Paste block B (the repo is public, no GitHub login needed):
   ```
   git clone https://github.com/ArvtekEarn/sunset-radar.git && cd sunset-radar && npm install
   ```
