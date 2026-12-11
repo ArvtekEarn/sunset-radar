@@ -103,7 +103,7 @@ modules:
   scheduledTrigger:
     - key: weekly-rescan
       function: weeklyRescan
-      interval: week
+      interval: day
   function:
     - key: resolver
       handler: index.handler
@@ -117,6 +117,7 @@ modules:
       handler: index.createIssuesAction
     - key: weeklyRescan
       handler: index.weeklyRescan
+      timeoutSeconds: 900
 resources:
   - key: main
     path: src/frontend/index.jsx

@@ -73,15 +73,55 @@ function repoFromVersion(v) {
   return null;
 }
 
-// Gather signals for one dependency. fetchJson(url) -> object, or null on 404; throws on other errors.
-export async function gatherSignals(dep, fetchJson, now = Date.now()) {
-  const system = SYSTEMS[dep.ecosystem];
-  if (!system) return { found: false };
-  const pkg = await fetchJson(`${DEPS_DEV}/systems/${system}/packages/${enc(dep.name)}`);
+// ---- Robust calls: per-request timeout, retries with backoff, and a per-run budget ----
+// Forge limits (developer.atlassian.com/platform/forge/limits-invocation, read 11 Dec 2026): a UI resolver runs at
+// most 25 s, an action 55 s, a scheduled trigger up to 900 s; each invocation may make 100 egress requests per
+// runtime minute. The budget keeps every run inside those limits; what is left is "pending" and the next run
+// continues (checked packages are cached).
+
+export class BudgetError extends Error {}
+
+export class Budget {
+  constructor({ ms = Infinity, maxCalls = Infinity, clock = Date.now } = {}) {
+    this.clock = clock; this.deadline = clock() + ms; this.maxCalls = maxCalls; this.calls = 0;
+  }
+  msLeft() { return this.deadline - this.clock(); }
+  canCall(reserve = 0) { return this.calls + 1 + reserve <= this.maxCalls && this.msLeft() > 1500; }
+  take() { if (!this.canCall()) throw new BudgetError('run budget used'); this.calls++; }
+}
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const retryable = (e) => !(e instanceof BudgetError) && (e.status === undefined || e.status === 429 || e.status >= 500);
+
+// Wraps fetchJson(url, init) with the budget, a timeout and up to `retries` retries on 429, 5xx, timeouts and network errors.
+export function robustFetch(fetchJson, budget = new Budget(), { retries = 2, timeoutMs = 8000, backoffMs = 400, sleep = sleepMs } = {}) {
+  return async (url, init) => {
+    for (let attempt = 0; ; attempt++) {
+      budget.take();
+      const ms = Math.max(500, Math.min(timeoutMs, budget.msLeft() - 1000));
+      let timer;
+      try {
+        return await Promise.race([
+          fetchJson(url, init),
+          new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`deps.dev timed out after ${ms} ms`)), ms); }),
+        ]);
+      } catch (e) {
+        if (attempt >= retries || !retryable(e)) throw e;
+        const wait = backoffMs * 2 ** attempt * (e.status === 429 ? 3 : 1);
+        if (budget.msLeft() - wait < 2500) throw e;
+        await sleep(wait);
+      } finally { clearTimeout(timer); }
+    }
+  };
+}
+
+// ---- Signals ----
+
+function baseSignals(pkg) {
   if (!pkg || !Array.isArray(pkg.versions) || pkg.versions.length === 0) return { found: false };
   const def = pkg.versions.find((v) => v.isDefault) || pkg.versions[pkg.versions.length - 1];
   const lastRelease = pkg.versions.map((v) => v.publishedAt).filter(Boolean).sort().pop() || null;
-  const signals = {
+  return {
     found: true,
     latest: def.versionKey && def.versionKey.version,
     lastRelease,
@@ -93,37 +133,43 @@ export async function gatherSignals(dep, fetchJson, now = Date.now()) {
     maintainedReason: '',
     stars: null,
   };
-  // Only look at the repository when the release history alone is not conclusive (saves calls on healthy packages).
-  const age = lastRelease ? daysBetween(Date.parse(lastRelease), now) : Infinity;
-  if (signals.deprecated || age < 365 || !signals.latest) return signals;
-  const ver = await fetchJson(`${DEPS_DEV}/systems/${system}/packages/${enc(dep.name)}/versions/${enc(signals.latest)}`);
-  const repo = ver ? repoFromVersion(ver) : null;
-  signals.repo = repo;
-  if (!repo) return signals;
-  const proj = await fetchJson(`${DEPS_DEV}/projects/${enc(repo)}`);
-  if (!proj) return signals;
-  signals.stars = typeof proj.starsCount === 'number' ? proj.starsCount : null;
+}
+
+// The repository is only looked at when the release history alone is not conclusive (saves calls on healthy packages).
+function needsRepo(s, now) {
+  if (!s.found || s.deprecated || !s.latest) return false;
+  const age = s.lastRelease ? daysBetween(Date.parse(s.lastRelease), now) : Infinity;
+  return age >= 365;
+}
+
+function applyProject(s, proj) {
+  if (!proj) return s;
+  s.stars = typeof proj.starsCount === 'number' ? proj.starsCount : null;
   const checks = (proj.scorecard && proj.scorecard.checks) || [];
   const maint = checks.find((c) => c.name === 'Maintained');
   if (maint) {
-    signals.maintainedScore = typeof maint.score === 'number' && maint.score >= 0 ? maint.score : null;
-    signals.maintainedReason = maint.reason || '';
-    if (/archived/i.test(maint.reason || '')) signals.archived = true;
+    s.maintainedScore = typeof maint.score === 'number' && maint.score >= 0 ? maint.score : null;
+    s.maintainedReason = maint.reason || '';
+    if (/archived/i.test(maint.reason || '')) s.archived = true;
   }
-  return signals;
+  return s;
 }
 
-export async function assessDependency(dep, { fetchJson, cache, now = Date.now(), thresholds } = {}) {
-  const key = `pkg:${dep.ecosystem}:${dep.name}`;
-  let signals = cache ? await cache.get(key) : null;
-  if (!signals) {
-    try {
-      signals = await gatherSignals(dep, fetchJson, now);
-      if (cache) await cache.set(key, signals);
-    } catch (e) {
-      return { ...dep, risk: 'unknown', reasons: ['Lookup failed: ' + String(e.message || e).slice(0, 200)], signals: null, successor: successorFor(dep.ecosystem, dep.name) };
-    }
-  }
+const pkgUrl = (system, name) => `${DEPS_DEV}/systems/${system}/packages/${enc(name)}`;
+
+// Gather signals for one dependency (single lookups: check-package). fetchJson(url) -> object, null on 404; throws otherwise.
+export async function gatherSignals(dep, fetchJson, now = Date.now()) {
+  const system = SYSTEMS[dep.ecosystem];
+  if (!system) return { found: false };
+  const signals = baseSignals(await fetchJson(pkgUrl(system, dep.name)));
+  if (!needsRepo(signals, now)) return signals;
+  const ver = await fetchJson(`${pkgUrl(system, dep.name)}/versions/${enc(signals.latest)}`);
+  signals.repo = ver ? repoFromVersion(ver) : null;
+  if (!signals.repo) return signals;
+  return applyProject(signals, await fetchJson(`${DEPS_DEV}/projects/${enc(signals.repo)}`));
+}
+
+function toResult(dep, signals, now, thresholds) {
   const { risk, reasons } = classify(signals, now, thresholds);
   return {
     ...dep,
@@ -137,6 +183,22 @@ export async function assessDependency(dep, { fetchJson, cache, now = Date.now()
   };
 }
 
+const failed = (dep, e) => ({ ...dep, risk: 'unknown', reasons: ['Lookup failed: ' + String((e && e.message) || e).slice(0, 200)], signals: null, successor: successorFor(dep.ecosystem, dep.name) });
+export const PENDING_REASON = 'Not checked yet: one run has a time and request limit. Scan again to continue (checked packages are cached for 24 h).';
+const pending = (dep) => ({ ...dep, risk: 'unknown', pending: true, reasons: [PENDING_REASON], successor: null });
+const cacheKey = (dep) => `pkg:${dep.ecosystem}:${dep.name}`;
+
+export async function assessDependency(dep, { fetchJson, cache, now = Date.now(), thresholds, budget } = {}) {
+  let signals = cache ? await cache.get(cacheKey(dep)) : null;
+  if (!signals) {
+    try {
+      signals = await gatherSignals(dep, robustFetch(fetchJson, budget || new Budget({ ms: 20000, maxCalls: 30 })), now);
+      if (cache) await cache.set(cacheKey(dep), signals);
+    } catch (e) { return failed(dep, e); }
+  }
+  return toResult(dep, signals, now, thresholds);
+}
+
 // Run with bounded concurrency; keeps input order.
 export async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -148,21 +210,105 @@ export async function mapLimit(items, limit, fn) {
   return out;
 }
 
-export const MAX_DEPS = 120;
+// POST a deps.dev v3alpha batch, following pages. Returns the merged responses[].
+async function batch(call, path, requests) {
+  const out = [];
+  let pageToken = '';
+  for (let page = 0; page < 10; page++) {
+    const body = JSON.stringify(pageToken ? { requests, pageToken } : { requests });
+    const res = await call(`${DEPS_DEV_ALPHA}/${path}`, { method: 'POST', body, headers: { 'Content-Type': 'application/json' } });
+    out.push(...((res && res.responses) || []));
+    pageToken = res && res.nextPageToken;
+    if (!pageToken) break;
+  }
+  return out;
+}
 
+export const DEPS_DEV_ALPHA = 'https://api.deps.dev/v3alpha';
+export const MAX_DEPS = 250;
+const BATCH_RESERVE = 4; // calls kept back for the two batch requests (and a retry)
+
+// Assess a whole manifest. Per uncached package: one GET; then ONE versionbatch and ONE projectbatch call for all
+// the packages that need repository data (instead of two calls each). Falls back to single calls if a batch fails.
 export async function assessAll(deps, opts = {}) {
+  const { fetchJson, cache, now = Date.now(), thresholds, concurrency = 8 } = opts;
+  const budget = opts.budget || new Budget({ ms: 20000, maxCalls: 90 });
+  const call = robustFetch(fetchJson, budget, opts.retry);
   const list = deps.slice(0, MAX_DEPS);
-  const results = await mapLimit(list, opts.concurrency || 8, (d) => assessDependency(d, opts));
-  results.sort((a, b) => RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk) || a.name.localeCompare(b.name));
+  const results = new Array(list.length);
+  const signals = new Array(list.length);
+
+  const cached = cache ? await mapLimit(list, 16, (d) => cache.get(cacheKey(d)).catch(() => null)) : [];
+  const todo = [];
+  list.forEach((d, i) => {
+    if (cached[i]) results[i] = toResult(d, cached[i], now, thresholds);
+    else if (!SYSTEMS[d.ecosystem]) results[i] = toResult(d, { found: false }, now, thresholds);
+    else todo.push(i);
+  });
+
+  // Phase 1: package metadata, one GET each.
+  await mapLimit(todo, concurrency, async (i) => {
+    const d = list[i];
+    if (!budget.canCall(BATCH_RESERVE)) { results[i] = pending(d); return; }
+    try { signals[i] = baseSignals(await call(pkgUrl(SYSTEMS[d.ecosystem], d.name))); } catch (e) {
+      results[i] = e instanceof BudgetError ? pending(d) : failed(d, e);
+    }
+  });
+
+  // Phase 2: repository + OpenSSF Scorecard for the inconclusive ones, batched.
+  const need = todo.filter((i) => signals[i] && needsRepo(signals[i], now));
+  const incomplete = new Set();
+  if (need.length) {
+    try {
+      const vr = await batch(call, 'versionbatch', need.map((i) => ({ versionKey: { system: SYSTEMS[list[i].ecosystem].toUpperCase(), name: list[i].name, version: signals[i].latest } })));
+      const repoOf = new Map(vr.map((r) => [`${r.request.versionKey.system}:${r.request.versionKey.name}`.toLowerCase(), r.version ? repoFromVersion(r.version) : null]));
+      for (const i of need) signals[i].repo = repoOf.get(`${SYSTEMS[list[i].ecosystem]}:${list[i].name}`.toLowerCase()) || null;
+      const repos = [...new Set(need.map((i) => signals[i].repo).filter(Boolean))];
+      if (repos.length) {
+        const pr = await batch(call, 'projectbatch', repos.map((id) => ({ projectKey: { id } })));
+        const projOf = new Map(pr.map((r) => [String(r.request.projectKey.id).toLowerCase(), r.project || null]));
+        for (const i of need) if (signals[i].repo) applyProject(signals[i], projOf.get(signals[i].repo.toLowerCase()));
+      }
+    } catch (e) {
+      // Batch endpoint down (it is v3alpha): fall back to single calls while the budget lasts.
+      await mapLimit(need, concurrency, async (i) => {
+        const d = list[i]; const s = signals[i];
+        try {
+          if (!s.repo) {
+            const ver = await call(`${pkgUrl(SYSTEMS[d.ecosystem], d.name)}/versions/${enc(s.latest)}`);
+            s.repo = ver ? repoFromVersion(ver) : null;
+          }
+          if (s.repo) applyProject(s, await call(`${DEPS_DEV}/projects/${enc(s.repo)}`));
+        } catch { incomplete.add(i); }
+      });
+    }
+  }
+
+  for (const i of todo) {
+    if (results[i]) continue;
+    results[i] = toResult(list[i], signals[i], now, thresholds);
+    if (incomplete.has(i)) results[i].reasons.push('Repository data could not be fetched this time.');
+    else if (cache) await cache.set(cacheKey(list[i]), signals[i]).catch(() => {});
+  }
+
+  results.sort((a, b) => RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk) || (a.pending ? 1 : 0) - (b.pending ? 1 : 0) || a.name.localeCompare(b.name));
   const counts = Object.fromEntries(RISK_ORDER.map((r) => [r, results.filter((x) => x.risk === r).length]));
-  return { results, counts, truncated: deps.length > MAX_DEPS ? deps.length - MAX_DEPS : 0 };
+  return {
+    results, counts,
+    pending: results.filter((r) => r.pending).length,
+    truncated: deps.length > MAX_DEPS ? deps.length - MAX_DEPS : 0,
+    calls: budget.calls,
+  };
 }
 
 // Plain-text summary used by the Rovo actions / MCP tools (agents read text best).
 export function summarize(report, { only = ['critical', 'high', 'medium', 'unknown'] } = {}) {
   const c = report.counts;
-  const head = `Scanned ${report.results.length} dependencies: ${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.unknown} unknown, ${c.ok} ok.` + (report.truncated ? ` (${report.truncated} more not scanned: limit ${MAX_DEPS}.)` : '');
-  const lines = report.results.filter((r) => only.includes(r.risk)).map((r) =>
+  const head = `Scanned ${report.results.length} dependencies: ${c.critical} critical, ${c.high} high, ${c.medium} medium, ${c.unknown} unknown, ${c.ok} ok.`
+    + (report.pending ? ` ${report.pending} not checked yet in this run (time and request limit): ask again to continue; checked packages are cached.` : '')
+    + (report.truncated ? ` (${report.truncated} more not scanned: limit ${MAX_DEPS}.)` : '');
+  const notes = (report.notes || []).map((n) => 'Note: ' + n);
+  const lines = report.results.filter((r) => only.includes(r.risk) && !r.pending).map((r) =>
     `- [${r.risk.toUpperCase()}] ${r.ecosystem}:${r.name}${r.latest ? '@' + r.latest : ''}: ${r.reasons.join(' ')}${r.successor ? ' Suggested successor: ' + r.successor + '.' : ''}`);
-  return [head, ...lines].join('\n');
+  return [head, ...notes, ...lines].join('\n');
 }

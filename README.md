@@ -5,13 +5,17 @@ Codegeist 2026 entry. See SPEC.md (rules, scope, kill rule), HIS-STEPS.md, TESTI
 
 ```
 src/lib/parse.js    manifest parsers (package.json, requirements.txt, pyproject.toml)
-src/lib/health.js   deps.dev + OpenSSF Scorecard signals → risk (critical/high/medium/unknown/ok)
+src/lib/health.js   deps.dev + OpenSSF Scorecard signals → risk; batching, retries, time/request budget
+src/lib/samples.js  the two demo manifests behind the sample buttons (= samples/)
 src/lib/jira.js     Jira tasks (ADF description, no duplicates)
 src/service.js      shared operations (scan, save, weekly rescan)
 src/forge.js        Forge adapters (fetch, KVS cache, requestJira)
 src/index.js        resolver, Rovo actions / MCP tools, scheduled trigger
 src/frontend/       UI Kit project page
 prompts/agent.md    Rovo agent prompt
+skill/SKILL.md      skill file for third-party agents using the MCP tools
+samples/            demo manifests + a 147-dependency one for the live test
+video/captions.srt  captions for a silent demo video (DEMO.md option B)
 ```
 
-`npm install && npm test` (21 offline tests) · `npm run test:live` (real deps.dev) · `forge deploy` (needs `forge login`).
+`npm install && npm test` (37 offline tests) · `npm run test:live` (real deps.dev, incl. a 147-dependency manifest) · `forge deploy` (needs `forge login`).

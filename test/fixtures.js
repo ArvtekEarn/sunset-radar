@@ -22,7 +22,24 @@ export const R = {
     { versionKey: { version: '0.9.0' }, publishedAt: '2024-09-01T00:00:00Z', isDefault: true } ] },
   'https://api.deps.dev/v3/systems/npm/packages/stale-two-years/versions/0.9.0': {},
 };
-export function fakeFetch(calls = []) {
-  return async (url) => { calls.push(url); if (url.includes('boom')) throw new Error('deps.dev HTTP 503'); return R[url] || null; };
+// Serves GETs from R and answers the v3alpha batch POSTs from the same data (as deps.dev does).
+export function fakeFetch(calls = [], { batchFails = false } = {}) {
+  const B = 'https://api.deps.dev/v3';
+  return async (url, init) => {
+    calls.push(url);
+    if (url.includes('boom')) { const e = new Error('deps.dev HTTP 503'); e.status = 503; throw e; }
+    if (init && init.method === 'POST') {
+      if (batchFails) { const e = new Error('deps.dev HTTP 500'); e.status = 500; throw e; }
+      const { requests } = JSON.parse(init.body);
+      if (url.endsWith('/versionbatch')) {
+        return { responses: requests.map((request) => { const k = request.versionKey; return { request, version: R[`${B}/systems/${k.system.toLowerCase()}/packages/${encodeURIComponent(k.name)}/versions/${encodeURIComponent(k.version)}`] || null }; }), nextPageToken: '' };
+      }
+      if (url.endsWith('/projectbatch')) {
+        return { responses: requests.map((request) => ({ request, project: R[`${B}/projects/${encodeURIComponent(request.projectKey.id)}`] || null })), nextPageToken: '' };
+      }
+      throw Object.assign(new Error('deps.dev HTTP 404'), { status: 404 });
+    }
+    return R[url] || null;
+  };
 }
 export function memCache() { const m = new Map(); return { m, get: async (k) => m.get(k) || null, set: async (k, v) => { m.set(k, v); } }; }

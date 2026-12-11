@@ -26,7 +26,8 @@ function memKvs() {
 
 test('save, report and weekly rescan with auto-create across many projects', async () => {
   const kvs = memKvs();
-  const svc = makeService({ fetchJson: fakeFetch(), cache: memCache(), kvs, now: () => NOW });
+  let t = NOW;
+  const svc = makeService({ fetchJson: fakeFetch(), cache: memCache(), kvs, now: () => t });
   const pj = JSON.stringify({ dependencies: { request: '^2', express: '^5' } });
   for (let i = 0; i < 25; i++) await svc.saveManifest('P' + i, pj, 'package.json');
   const last = await svc.lastScan('P3');
@@ -39,8 +40,12 @@ test('save, report and weekly rescan with auto-create across many projects', asy
     if (path.includes('search')) return { ok: true, status: 200, json: async () => ({ issues: [] }) };
     posted.push(JSON.parse(init.body)); return { ok: true, status: 201, json: async () => ({ key: 'P1-1' }) };
   };
+  assert.ok((await svc.rescanAll(jira)).every((o) => o.skipped === 'fresh'), 'scanned today: not rescanned');
+  assert.equal(posted.length, 0);
+  t = NOW + 8 * 86400000;
   const out = await svc.rescanAll(jira);
   assert.equal(out.length, 25, 'paginates past 20');
+  assert.ok(out.every((o) => !o.skipped && !o.error));
   assert.equal(posted.length, 1, 'only P1 has auto-create on');
   assert.equal(posted[0].fields.project.key, 'P1');
   assert.deepEqual(out.find((o) => o.projectKey === 'P1').issues.created, [{ name: 'request', key: 'P1-1' }]);

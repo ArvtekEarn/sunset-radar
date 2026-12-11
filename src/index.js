@@ -1,5 +1,8 @@
 // Forge entry points.
-import Resolver from '@forge/resolver';
+import ResolverModule from '@forge/resolver';
+// "type": "module" + a CommonJS package: the default import is module.exports under strict ESM interop and
+// exports.default under the __esModule convention. Accept both so the bundler's choice cannot break the app.
+const Resolver = ResolverModule.default || ResolverModule;
 import { fetchJson, cache, kvs, asUserJira, asAppJira } from './forge.js';
 import { makeService } from './service.js';
 import { summarize } from './lib/health.js';
@@ -17,6 +20,7 @@ resolver.define('getState', async ({ context }) => {
 resolver.define('scan', async ({ payload, context }) => {
   try {
     const projectKey = context.extension.project.key;
+    // A big manifest may need several calls: the page calls again while report.pending > 0 (cached ones are free).
     return payload.save ? await svc.saveManifest(projectKey, payload.text, payload.filename) : await svc.scanText(payload.text, payload.filename);
   } catch (e) { return fail(e); }
 });
@@ -36,14 +40,14 @@ export const handler = resolver.getDefinitions();
 // ---- Rovo actions, also exposed as MCP tools ----
 export async function checkPackageAction(payload) {
   try {
-    const r = await svc.checkPackage(payload.ecosystem, payload.packageName);
+    const r = await svc.checkPackage(payload.ecosystem, payload.packageName || payload.name);
     return `${r.ecosystem}:${r.name}${r.latest ? '@' + r.latest : ''} is ${r.risk.toUpperCase()}. ${r.reasons.join(' ')}${r.successor ? ' Suggested successor: ' + r.successor + '.' : ''}`;
   } catch (e) { return 'Error: ' + fail(e).error; }
 }
 
 export async function scanManifestAction(payload) {
   try {
-    const report = await svc.scanText(payload.manifest, payload.filename || '');
+    const report = await svc.scanText(payload.manifest, payload.filename || '', { budget: svc.budgetFor('action') });
     return summarize(report);
   } catch (e) { return 'Error: ' + fail(e).error; }
 }
@@ -67,9 +71,9 @@ export async function createIssuesAction(payload) {
   } catch (e) { return 'Error: ' + fail(e).error; }
 }
 
-// ---- Weekly rescan ----
+// ---- Scheduled rescan (daily trigger; each saved manifest is rescanned once a week) ----
 export async function weeklyRescan() {
   const out = await svc.rescanAll(asAppJira());
-  console.log('Sunset Radar weekly rescan', JSON.stringify(out));
+  console.log('Sunset Radar rescan', JSON.stringify(out).slice(0, 4000));
   return out;
 }

@@ -3,9 +3,9 @@ import ForgeReconciler, {
   Box, Stack, Inline, Heading, Text, TextArea, Textfield, Button, DynamicTable, Lozenge, SectionMessage, Checkbox, Link, Spinner, Strong,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { NPM_SAMPLE, PYPI_SAMPLE } from '../lib/samples.js';
 
 const APPEARANCE = { critical: 'removed', high: 'moved', medium: 'new', unknown: 'default', ok: 'success' };
-const SAMPLE = JSON.stringify({ name: 'demo-service', dependencies: { request: '^2.88.0', moment: '^2.29.4', express: '^4.19.2', 'node-sass': '^9.0.0', tslint: '^6.1.3' } }, null, 2);
 
 const head = { cells: [
   { key: 'risk', content: 'Risk', isSortable: true },
@@ -47,10 +47,18 @@ const App = () => {
 
   const scan = async (save) => {
     setBusy(true); setMsg(null);
-    const r = await invoke('scan', { text, filename, save });
+    // A big manifest is checked in several runs (each Forge call has a time and request limit);
+    // packages already checked are cached, so each round only does the rest.
+    let r;
+    for (let round = 0; round < 6; round++) {
+      try { r = await invoke('scan', { text, filename, save }); } catch (e) { r = { error: 'Sunset Radar could not reach its backend: ' + (e.message || e) }; }
+      if (r.error) break;
+      setReport(r);
+      if (!r.pending) break;
+    }
     setBusy(false);
     if (r.error) { setMsg({ appearance: 'error', text: r.error }); return; }
-    setReport(r);
+    if (r.pending) { setMsg({ appearance: 'warning', text: `${r.pending} dependencies not checked yet. Click Scan again to finish.` }); return; }
     if (save) setMsg({ appearance: 'success', text: 'Saved. Sunset Radar rescans this manifest every week.' });
   };
 
@@ -78,7 +86,8 @@ const App = () => {
       <Text>Find the dependencies your project relies on that are deprecated, archived or no longer maintained, before they break. Paste a package.json, requirements.txt or pyproject.toml.</Text>
       <Inline space="space.100" alignBlock="end">
         <Box xcss={{ width: '240px' }}><Textfield label="File name" value={filename} onChange={(e) => setFilename(e.target.value)} /></Box>
-        <Button appearance="subtle" onClick={() => { setText(SAMPLE); setFilename('package.json'); }}>Use a sample</Button>
+        <Button appearance="subtle" onClick={() => { setText(NPM_SAMPLE); setFilename('package.json'); setReport(null); }}>npm sample</Button>
+        <Button appearance="subtle" onClick={() => { setText(PYPI_SAMPLE); setFilename('requirements.txt'); setReport(null); }}>Python sample</Button>
       </Inline>
       <TextArea label="Manifest" value={text} onChange={(e) => setText(e.target.value)} placeholder='{ "dependencies": { ... } }' minimumRows={8} isMonospaced />
       <Inline space="space.100">
@@ -95,9 +104,11 @@ const App = () => {
             <Lozenge appearance="moved">{`${c.high} high`}</Lozenge>
             <Lozenge appearance="new">{`${c.medium} medium`}</Lozenge>
             <Lozenge>{`${c.unknown} unknown`}</Lozenge>
+            {report.pending > 0 && <Lozenge appearance="inprogress">{`${report.pending} checking`}</Lozenge>}
             <Lozenge appearance="success">{`${c.ok} ok`}</Lozenge>
           </Inline>
-          {report.truncated > 0 && <Text>{`${report.truncated} more dependencies were not scanned (limit 120).`}</Text>}
+          {report.truncated > 0 && <Text>{`${report.truncated} more dependencies were not scanned (limit 250).`}</Text>}
+          {(report.notes || []).map((n, i) => <SectionMessage key={'note' + i} appearance="information"><Text>{n}</Text></SectionMessage>)}
           <Inline space="space.100" alignBlock="center">
             <Button appearance="warning" isDisabled={busy || actionable === 0} onClick={create}>{`Create Jira tasks for ${actionable} critical/high`}</Button>
             <Checkbox label="Weekly rescan creates tasks for new critical/high findings" isChecked={!!state.settings.autoCreate} onChange={(e) => toggleAuto(e.target.checked)} />

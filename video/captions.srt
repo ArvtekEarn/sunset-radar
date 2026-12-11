@@ -1,0 +1,51 @@
+1
+00:00:00,000 --> 00:00:10,000
+Scanners flag CVEs. Nobody flags dependencies that are deprecated or abandoned.
+
+2
+00:00:10,000 --> 00:00:20,000
+Sunset Radar: a Forge app for Jira and Rovo.
+
+3
+00:00:20,000 --> 00:00:35,000
+A package.json with 16 dependencies.
+
+4
+00:00:35,000 --> 00:00:50,000
+Scan: 8 deprecated by their own maintainers.
+
+5
+00:00:50,000 --> 00:01:05,000
+The maintainer's message, the last release and a suggested successor.
+
+6
+00:01:05,000 --> 00:01:18,000
+One click: one Jira task per risky package.
+
+7
+00:01:18,000 --> 00:01:30,000
+Click again: already tracked, no duplicates.
+
+8
+00:01:30,000 --> 00:01:50,000
+Each task: why, links, successor, label sunset-radar.
+
+9
+00:01:50,000 --> 00:02:00,000
+Python too: requirements.txt and pyproject.toml.
+
+10
+00:02:00,000 --> 00:02:10,000
+Saved: rescanned every week, tasks created automatically if you want.
+
+11
+00:02:10,000 --> 00:02:40,000
+The same checks as a Rovo agent.
+
+12
+00:02:40,000 --> 00:02:55,000
+It asks before it creates anything. Also an Atlassian MCP server (rovo:mcp).
+
+13
+00:02:55,000 --> 00:03:00,000
+Data: deps.dev and OpenSSF Scorecard. No API key.

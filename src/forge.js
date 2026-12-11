@@ -1,13 +1,13 @@
 // Forge adapters: network, cache and Jira access for the pure logic in src/lib.
-import api, { fetch, assumeTrustedRoute } from '@forge/api';
+import { asUser, asApp, fetch, assumeTrustedRoute } from '@forge/api';
 import { kvs } from '@forge/kvs';
 
 const TTL = 24 * 3600 * 1000;
 
-export async function fetchJson(url) {
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+export async function fetchJson(url, init = {}) {
+  const res = await fetch(url, { ...init, headers: { Accept: 'application/json', ...(init.headers || {}) } });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`deps.dev HTTP ${res.status}`);
+  if (!res.ok) { const e = new Error(`deps.dev HTTP ${res.status}`); e.status = res.status; throw e; }
   return res.json();
 }
 
@@ -21,6 +21,6 @@ export const cache = {
 };
 
 const wrap = (requester) => (path, init) => requester.requestJira(assumeTrustedRoute(path), init);
-export const asUserJira = () => wrap(api.asUser());
-export const asAppJira = () => wrap(api.asApp());
+export const asUserJira = () => wrap(asUser());
+export const asAppJira = () => wrap(asApp());
 export { kvs };
