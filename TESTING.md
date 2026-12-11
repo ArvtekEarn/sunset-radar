@@ -1,0 +1,15 @@
+# Testing instructions (for the judges)
+
+1. Install with the installation link into a Jira Cloud site. No configuration and no API key: the app only
+   calls the public deps.dev API.
+2. Open any Jira project → sidebar → **Apps → Sunset Radar**.
+3. Click **Use a sample**, then **Scan**. Expected: `request`, `node-sass` and `tslint` critical (deprecated by their
+   maintainers), with the maintainers' own messages and a suggested successor; `express` ok.
+4. Click **Create Jira tasks for N critical/high**. Expected: one Task per package, labelled `sunset-radar`.
+   Click it again: nothing is duplicated (it says "Already tracked").
+5. Paste your own `package.json`, `requirements.txt` or `pyproject.toml` (up to 120 dependencies) and **Scan**.
+   **Save and rescan weekly** keeps it on a weekly schedule; the checkbox lets the weekly run open tasks for new findings.
+6. Rovo (if your site has Rovo): Chat → Agents → **Sunset Radar**. Try "Is the PyPI package nose still maintained?",
+   or paste a requirements.txt, or "Show the dependency report for project KEY", or "Create tasks for the critical ones".
+7. MCP: the same four tools are exposed through the app's `rovo:mcp` server (Rovo Studio custom agents and
+   MCP-compatible clients).

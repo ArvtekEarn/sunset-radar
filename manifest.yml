@@ -1,0 +1,133 @@
+app:
+  id: ari:cloud:ecosystem::app/REPLACE-WITH-forge-register
+  runtime:
+    name: nodejs22.x
+modules:
+  jira:projectPage:
+    - key: sunset-radar-page
+      title: Sunset Radar
+      resource: main
+      render: native
+      resolver:
+        function: resolver
+  rovo:agent:
+    - key: sunset-radar-agent
+      name: Sunset Radar
+      description: Finds deprecated, archived or abandoned dependencies and turns them into Jira tasks.
+      prompt: resource:prompts;agent.md
+      conversationStarters:
+        - Is the npm package request still maintained?
+        - Scan this package.json for abandoned dependencies
+        - Show the dependency risk report for my project
+        - Create Jira tasks for the critical dependencies
+      actions:
+        - check-package
+        - scan-manifest
+        - project-report
+        - create-migration-issues
+  rovo:mcp:
+    - key: sunset-radar-mcp
+      name: Sunset Radar
+      tools:
+        - check-package
+        - scan-manifest
+        - project-report
+        - create-migration-issues
+  action:
+    - key: check-package
+      name: Check package health
+      function: checkPackage
+      actionVerb: GET
+      description: |
+        Check whether one open-source package (npm or PyPI) is deprecated, archived or unmaintained.
+        Returns the risk level (critical, high, medium, ok, unknown), the reasons and a suggested successor.
+      inputs:
+        ecosystem:
+          title: Ecosystem
+          type: string
+          required: true
+          description: "Package ecosystem: npm or pypi"
+        packageName:
+          title: Package name
+          type: string
+          required: true
+          description: "The package name, for example request or nose"
+    - key: scan-manifest
+      name: Scan dependency manifest
+      function: scanManifest
+      actionVerb: GET
+      description: |
+        Scan the full text of a package.json, requirements.txt or pyproject.toml and list the dependencies
+        that are deprecated, archived or unmaintained, with reasons and suggested successors.
+      inputs:
+        manifest:
+          title: Manifest text
+          type: string
+          required: true
+          description: "The complete text of package.json, requirements.txt or pyproject.toml"
+        filename:
+          title: File name
+          type: string
+          required: false
+          description: "Optional file name, used to detect the format"
+    - key: project-report
+      name: Get project dependency report
+      function: projectReport
+      actionVerb: GET
+      description: |
+        Return the latest saved Sunset Radar dependency report for a Jira project.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: "The Jira project key, for example SCRUM"
+    - key: create-migration-issues
+      name: Create migration tasks
+      function: createIssues
+      actionVerb: CREATE
+      description: |
+        Create one Jira task per critical or high-risk dependency from the project's latest Sunset Radar report.
+        Skips dependencies that already have an open task.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: "The Jira project key"
+        includeMedium:
+          title: Include medium risk
+          type: boolean
+          required: false
+          description: "Also create tasks for medium-risk dependencies"
+  scheduledTrigger:
+    - key: weekly-rescan
+      function: weeklyRescan
+      interval: week
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: checkPackage
+      handler: index.checkPackageAction
+    - key: scanManifest
+      handler: index.scanManifestAction
+    - key: projectReport
+      handler: index.projectReportAction
+    - key: createIssues
+      handler: index.createIssuesAction
+    - key: weeklyRescan
+      handler: index.weeklyRescan
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: prompts
+    path: prompts
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - address: api.deps.dev
