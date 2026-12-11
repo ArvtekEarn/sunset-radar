@@ -12,6 +12,12 @@ a voice.** A silent screen recording with captions is allowed. Materials must be
   put "Turn on captions (CC)" at the top of the description. The captions are short labels (facts, not your
   prose). If your take runs longer or shorter, send earn the shot times and it will re-time the file.
 
+**Ready-made preview (no recording needed for it):** `video/sunset-radar-preview.mp4`, 1:29, silent with burned-in
+captions, rendered here from a replica of the app's UI fed with the app's real scan output. It is **not** a Jira
+recording, and the Devpost tip says "Show your real app working in the Atlassian product you integrated with", so
+record the real take below for Devpost. Use the preview for the Marketplace listing, or upload it only if the Jira
+recording fails on the last day (it states on its end card that it is a preview).
+
 **Setup before you press record (3 min).**
 - Laptop, one browser window, full screen (F11), zoom 100 %, no other tabs, notifications off.
 - Open your demo site's Jira, any project (the demo site has sample projects), sidebar → *Apps* → **Sunset Radar**.

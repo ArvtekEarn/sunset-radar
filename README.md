@@ -16,6 +16,10 @@ prompts/agent.md    Rovo agent prompt
 skill/SKILL.md      skill file for third-party agents using the MCP tools
 samples/            demo manifests + a 147-dependency one for the live test
 video/captions.srt  captions for a silent demo video (DEMO.md option B)
+video/sunset-radar-preview.mp4  1:29 silent preview rendered from a UI replica + real scan data (not a Jira recording)
+marketplace/        free Marketplace listing kit: LISTING.md, PRIVACY-SECURITY.md, MARKETPLACE-STEPS.md, assets/
+marketplace/build/  scripts that render the assets and the preview (scan-samples.mjs → app.html → render.py / video.py)
+docs/               documentation + privacy policy (GitHub Pages: arvtekearn.github.io/sunset-radar)
 ```
 
 `npm install && npm test` (37 offline tests) · `npm run test:live` (real deps.dev, incl. a 147-dependency manifest) · `forge deploy` (needs `forge login`).
